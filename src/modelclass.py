@@ -3,7 +3,7 @@ from typing import Self, TypedDict, Unpack, Literal
 
 from matplotlib import pyplot as plt
 import numpy as np
-from sklearn.metrics import classification_report
+from sklearn.metrics import classification_report, ConfusionMatrixDisplay
 import sklearn.model_selection as sks
 from sklearn.base import BaseEstimator
 from numpy.typing import NDArray
@@ -56,6 +56,30 @@ class ModelClass:
         fold = sks.StratifiedKFold(n_splits=k, shuffle=True, random_state=random_state)
         return cls(model, X, y, fold, random_state, test_size)
 
+    @classmethod
+    def with_splits(
+        cls,
+        model: BaseEstimator,
+        X_train: pd.DataFrame | NDArray,
+        y_train: pd.DataFrame | NDArray,
+        X_test: pd.DataFrame | NDArray,
+        y_test: pd.DataFrame | NDArray,
+        k=3,
+        random_state: int | np.random.RandomState | None = 42,
+    ) -> Self:
+        obj = cls.__new__(cls)
+        obj.model = model
+        obj.X_train = X_train
+        obj.y_train = y_train
+        obj.X_test = X_test
+        obj.y_test = y_test
+        # obj.X = pd.concat([X_train, X_test], axis=0)
+        # obj.y = pd.concat([y_train, y_test], axis=0)
+        obj.random_state = random_state
+        obj.fold = sks.StratifiedKFold(n_splits=k, shuffle=True,
+                                            random_state=random_state)
+        return obj
+
     def copy_with(self, **changes: Unpack[_ModelClassOverrides]) -> Self:
         """Create a new experiment with the given constructor arguments replaced."""
         arguments: _ModelClassOverrides = {
@@ -105,6 +129,7 @@ class ModelClass:
         self.param_distributions = param_distributions
 
         return search.best_estimator_, search.best_params_, search.best_score_
+
 
     def evaluate_model(self):
         y_pred = self.best_model.predict(self.X_test)
@@ -161,5 +186,17 @@ class ModelClass:
         for j in range(num_params, len(axes_flat)):
             axes_flat[j].set_visible(False)
 
+        plt.tight_layout()
+        plt.show()
+
+    def confusion_matrix(self):
+        if self.best_model is None:
+            raise ValueError("Run hyperparameter_tuning() first.")
+        
+        cm = ConfusionMatrixDisplay.from_estimator(
+            self.best_model, self.X_test, self.y_test
+        )
+        cm.ax_.set_title("Confusion Matrix")
+        plt.xticks(rotation=45)
         plt.tight_layout()
         plt.show()
