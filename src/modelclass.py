@@ -192,7 +192,8 @@ class ModelClass:
     def confusion_matrix(self):
         if self.best_model is None:
             raise ValueError("Run hyperparameter_tuning() first.")
-        
+
+        plt.figure(figsize=(20,20))
         cm = ConfusionMatrixDisplay.from_estimator(
             self.best_model, self.X_test, self.y_test
         )

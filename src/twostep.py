@@ -65,7 +65,7 @@ class TwoStep:
         self.param_distributions1 = param_distributions1
         self.param_distributions2 = param_distributions2
         self.stage1_best_model,_,_ = self.stage1_model.hyperparameter_tuning(param_distributions=param_distributions1, scoring = scoring1, verbose=2)
-        self.stage2_best_model,_,_ = self.stage2_model.hyperparameter_tuning(param_distributions=param_distributions2, scoring = scoring2, verbose = 2)
+        self.stage2_best_model,_,_ = self.stage2_model.hyperparameter_tuning(param_distributions=param_distributions2, scoring = scoring2, verbose=2)
 
     def predict(self):
         y_pred = self.stage1_best_model.predict(self.X_test)
