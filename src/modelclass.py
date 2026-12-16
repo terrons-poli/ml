@@ -10,6 +10,38 @@ from numpy.typing import NDArray
 import pandas as pd
 
 
+class StratifiedTimeSeriesSplit(sks.BaseCrossValidator):
+    def __init__(self, timestamps: pd.Series, n_splits: int=3):
+        self.timestamps = pd.to_datetime(timestamps)
+        self.n_splits = n_splits
+
+    def get_n_splits(self, X=None, y=None, groups=None) -> int:
+        return self.n_splits
+
+    def split(self, X, y = None, groups = None):
+        if y is None:
+            raise ValueError("y is required for StratifiedTimeSeriesSplit")
+
+        ts = self.timestamps.loc[X.index] if isinstance(X, pd.DataFrame) else self.timestamps
+        helper = pd.DataFrame({
+            "pos": np.arange(len(y)),
+            "label": np.asarray(y),
+            "Timestamp": np.asarray(ts),
+        })
+
+        tscv = sks.TimeSeriesSplit(n_splits=self.n_splits)
+        folds_train = [[] for _ in range(self.n_splits)]
+        folds_val = [[] for _ in range(self.n_splits)]
+
+        for _, group in helper.groupby("label"):
+            pos = group.sort_values("Timestamp", kind="mergesort")["pos"].to_numpy()
+            for fold_idx, (tr,va) in enumerate(tscv.split(pos)):
+                folds_train[fold_idx].append(pos[tr])
+                folds_val[fold_idx].append(pos[va])
+
+        for tr_parts, va_parts in zip(folds_train, folds_val):
+            yield np.concatenate(tr_parts), np.concatenate(va_parts)
+
 class _ModelClassOverrides(TypedDict, total=False):
     model: BaseEstimator
     X: pd.DataFrame | NDArray
@@ -66,6 +98,7 @@ class ModelClass:
         y_test: pd.DataFrame | NDArray,
         k=3,
         random_state: int | np.random.RandomState | None = 42,
+        fold: sks.BaseCrossValidator | None = None
     ) -> Self:
         obj = cls.__new__(cls)
         obj.model = model
@@ -76,8 +109,12 @@ class ModelClass:
         # obj.X = pd.concat([X_train, X_test], axis=0)
         # obj.y = pd.concat([y_train, y_test], axis=0)
         obj.random_state = random_state
-        obj.fold = sks.StratifiedKFold(n_splits=k, shuffle=True,
-                                            random_state=random_state)
+        obj.fold = (
+            fold
+            if fold is not None
+            else sks.StratifiedKFold(n_splits=k, shuffle=True,random_state=random_state)
+        )
+        
         return obj
 
     def copy_with(self, **changes: Unpack[_ModelClassOverrides]) -> Self:
