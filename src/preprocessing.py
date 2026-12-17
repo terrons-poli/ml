@@ -1,4 +1,4 @@
-"""Column filters for the preprocessing pipeline in main.ipynb."""
+"""Column filters for preprocessing flow measurements."""
 
 import pandas as pd
 from sklearn.base import BaseEstimator, TransformerMixin
