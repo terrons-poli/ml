@@ -1,8 +1,43 @@
-"""Column filters for preprocessing flow measurements."""
+"""Reusable preprocessing for flow measurements."""
 
 import pandas as pd
 from sklearn.base import BaseEstimator, TransformerMixin
+from sklearn.decomposition import PCA
+from sklearn.pipeline import Pipeline
+from sklearn.preprocessing import FunctionTransformer, StandardScaler
 from sklearn.utils.validation import check_is_fitted
+
+NONNEGATIVE_MEASUREMENT_COLUMNS = (
+    "Fwd Header Length",
+    "Bwd Header Length",
+    "Fwd Header Length.1",
+    "min_seg_size_forward",
+    "Fwd_Header_Length",
+    "Bwd_Header_Length",
+    "Fwd_Header_Length_1",
+    "Min_Seg_Size_Forward",
+)
+
+
+class ClipNegativeMeasurements(TransformerMixin, BaseEstimator):
+    """Clip invalid header lengths and forward segment sizes to zero."""
+
+    def __init__(
+        self,
+        *,
+        columns=NONNEGATIVE_MEASUREMENT_COLUMNS,
+    ):
+        self.columns = columns
+
+    def fit(self, X, y=None):
+        self.columns_ = X.columns.intersection(self.columns, sort=False)
+        return self
+
+    def transform(self, X):
+        check_is_fitted(self, "columns_")
+        clipped = X.copy()
+        clipped[self.columns_] = X[self.columns_].clip(lower=0)
+        return clipped
 
 
 class DropAllZeroColumns(TransformerMixin, BaseEstimator):
@@ -29,12 +64,12 @@ class SpearmanFilter(TransformerMixin, BaseEstimator):
         if not 0 <= self.threshold <= 1:
             raise ValueError("threshold must be between 0 and 1")
 
-        correlations = X.corr(method="spearman").abs()
+        correlations = X.corr(method="spearman")
         retained = []
         removed = []
 
         for feature in X.columns:
-            matches = correlations.loc[retained, feature]
+            matches = correlations.loc[retained, feature].abs()
             matches = matches[matches > self.threshold]
             if matches.empty:
                 retained.append(feature)
@@ -62,3 +97,39 @@ class SpearmanFilter(TransformerMixin, BaseEstimator):
     def transform(self, X):
         check_is_fitted(self, "retained_columns_")
         return X.loc[:, self.retained_columns_]
+
+
+def name_pca_components(scores):
+    """Name PCA scores while keeping their input row index."""
+    names = [f"PC{i}" for i in range(1, scores.shape[1] + 1)]
+    return scores.set_axis(names, axis="columns")
+
+
+def make_preprocessing_pipeline(
+    *,
+    clip_columns=NONNEGATIVE_MEASUREMENT_COLUMNS,
+    spearman_threshold=0.9,
+    pca_n_components=0.99,
+    pca_random_state=None,
+) -> Pipeline:
+    """Create an unfitted pipeline with configurable clipping, filtering, and PCA.
+
+    A fractional `pca_n_components` sets the retained variance target. An
+    integer sets the number of components directly.
+    """
+    return Pipeline(
+        [
+            ("clip_negative", ClipNegativeMeasurements(columns=clip_columns)),
+            ("drop_all_zero", DropAllZeroColumns()),
+            ("spearman", SpearmanFilter(threshold=spearman_threshold)),
+            ("scale", StandardScaler().set_output(transform="pandas")),
+            (
+                "pca",
+                PCA(
+                    n_components=pca_n_components,
+                    random_state=pca_random_state,
+                ).set_output(transform="pandas"),
+            ),
+            ("name_components", FunctionTransformer(name_pca_components)),
+        ]
+    )
