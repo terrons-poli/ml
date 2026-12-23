@@ -171,16 +171,22 @@ def make_preprocessing_pipeline(
     )
 
 
-def make_preprocess(*, threshold=0.9):
-    """Create the unfitted Section 2 pipeline: log scale and no PCA.
+def make_preprocess(*, threshold=0.9, pca_n_components=None):
+    """Create the unfitted log-scale pipeline, with PCA as an optional last step.
 
     Use it on the output of `prepare_features` and fit it on training rows only.
+    `pca_n_components=None` keeps the original features.
     """
-    return Pipeline(
-        [
-            ("drop_all_zero", DropAllZeroColumns()),
-            ("spearman", SpearmanFilter(threshold=threshold)),
-            ("log", FunctionTransformer(signed_log)),
-            ("scale", StandardScaler().set_output(transform="pandas")),
+    steps = [
+        ("drop_all_zero", DropAllZeroColumns()),
+        ("spearman", SpearmanFilter(threshold=threshold)),
+        ("log", FunctionTransformer(signed_log)),
+        ("scale", StandardScaler().set_output(transform="pandas")),
+    ]
+    if pca_n_components is not None:
+        pca = PCA(n_components=pca_n_components, svd_solver="full")
+        steps += [
+            ("pca", pca.set_output(transform="pandas")),
+            ("name_components", FunctionTransformer(name_pca_components)),
         ]
-    )
+    return Pipeline(steps)
