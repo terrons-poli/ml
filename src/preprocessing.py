@@ -1,10 +1,12 @@
 """Reusable preprocessing for flow measurements."""
 
+import numpy as np
 import pandas as pd
 from sklearn.base import BaseEstimator, TransformerMixin
+from sklearn.compose import ColumnTransformer
 from sklearn.decomposition import PCA
 from sklearn.pipeline import Pipeline
-from sklearn.preprocessing import FunctionTransformer, StandardScaler
+from sklearn.preprocessing import FunctionTransformer, OneHotEncoder, StandardScaler
 from sklearn.utils.validation import check_is_fitted
 
 NONNEGATIVE_MEASUREMENT_COLUMNS = (
@@ -105,31 +107,65 @@ def name_pca_components(scores):
     return scores.set_axis(names, axis="columns")
 
 
-def make_preprocessing_pipeline(
+def signed_log(values):
+    """Compress large magnitudes while preserving zeros and negative markers."""
+    return np.sign(values) * np.log1p(np.abs(values))
+
+
+def make_measurement_pipeline(
     *,
     clip_columns=NONNEGATIVE_MEASUREMENT_COLUMNS,
     spearman_threshold=0.9,
+    apply_log=False,
     pca_n_components=0.99,
     pca_random_state=None,
 ) -> Pipeline:
     """Create an unfitted pipeline with configurable clipping, filtering, and PCA.
 
     A fractional `pca_n_components` sets the retained variance target. An
-    integer sets the number of components directly.
+    integer sets the number of components directly. None skips PCA and
+    preserves the retained feature names. Logging is off by default to
+    reproduce Section 1. Tune log__func with None (identity) or signed_log.
     """
-    return Pipeline(
+    steps = [
+        ("clip_negative", ClipNegativeMeasurements(columns=clip_columns)),
+        ("drop_all_zero", DropAllZeroColumns()),
+        ("spearman", SpearmanFilter(threshold=spearman_threshold)),
+        ("log", FunctionTransformer(signed_log if apply_log else None)),
+        ("scale", StandardScaler().set_output(transform="pandas")),
+    ]
+    if pca_n_components is not None:
+        pca = PCA(n_components=pca_n_components, random_state=pca_random_state)
+        steps.extend(
+            [
+                ("pca", pca.set_output(transform="pandas")),
+                ("name_components", FunctionTransformer(name_pca_components)),
+            ]
+        )
+    return Pipeline(steps)
+
+
+def _measurement_columns(X):
+    return X.select_dtypes(include="number").columns.drop("Protocol").tolist()
+
+
+def make_preprocessing_pipeline(**measurement_options) -> ColumnTransformer:
+    """Accept numerical measurements plus raw Protocol, with metadata removed.
+
+    Forward options to make_measurement_pipeline. Fixed protocol codes keep
+    HOPOPT, TCP and UDP in the same order even when a fold lacks one of them.
+    Other codes produce three zeros.
+    """
+    protocol = OneHotEncoder(
+        categories=[[0, 6, 17]], handle_unknown="ignore", sparse_output=False
+    )
+    return ColumnTransformer(
         [
-            ("clip_negative", ClipNegativeMeasurements(columns=clip_columns)),
-            ("drop_all_zero", DropAllZeroColumns()),
-            ("spearman", SpearmanFilter(threshold=spearman_threshold)),
-            ("scale", StandardScaler().set_output(transform="pandas")),
             (
-                "pca",
-                PCA(
-                    n_components=pca_n_components,
-                    random_state=pca_random_state,
-                ).set_output(transform="pandas"),
+                "measurements",
+                make_measurement_pipeline(**measurement_options),
+                _measurement_columns,
             ),
-            ("name_components", FunctionTransformer(name_pca_components)),
+            ("protocol", protocol, ["Protocol"]),
         ]
     )
